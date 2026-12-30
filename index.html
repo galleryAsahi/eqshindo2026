@@ -121,10 +121,13 @@ async function load(){
     $('msg').textContent = '期間は2026年内で、開始日が終了日以前になるように指定してください';
     return;
   }
-  const request = async end => {
+  // 期間は「分」の通し番号で持つ(時差計算を避けるためUTC扱い)
+  const toMin = (date, time) => Date.parse(`${date}T${time}Z`) / 60000;
+  const toParam = m => new Date(m * 60000).toISOString().slice(0, 16).split('T');
+  const request = async (a, b) => {
     const p = new URLSearchParams({mode:'search', obsInt:'1', maxInt:$('min').value,
       additionalC:'true', Sort:'S1', Comp:'C0', seisCount:'false', observed:'false'});
-    const arrays = {dateTimeF:[from,'00:00'], dateTimeT:[end,'23:59'],
+    const arrays = {dateTimeF:toParam(a), dateTimeT:toParam(b),
       mag:['0.0','9.9'], dep:['0','999'], epi:['99'], pref:['99'], city:['99'], station:['99']};
     for(const [k, v] of Object.entries(arrays)) v.forEach(x => p.append(k + '[]', x));
     const res = await fetch('https://www.data.jma.go.jp/eqdb/data/shindo/api/', {method:'POST', body:p});
@@ -133,13 +136,29 @@ async function load(){
   };
   try{
     let end = to;
-    let json = await request(end);
-    const last = typeof json.res === 'string' && json.res.match(/(\d{4}-\d{2}-\d{2})\s*より後のデータはありません/);
-    if(last){ end = last[1]; json = await request(end); }
-    if(my !== loadNo) return;
-    if(typeof json.res === 'string' && json.res.includes('ありませんでした')) json.res = [];
-    if(!Array.isArray(json.res)) throw new Error(json.res || '形式が想定と異なります');
-    quakes = json.res.filter(q => q.ot.startsWith('2026')).sort((a, b) => a.ot.localeCompare(b.ot));
+    const found = new Map();   // 重複を除いて集める
+    const queue = [[toMin(from, '00:00'), toMin(end, '23:59')]];
+    while(queue.length){
+      const [a, b] = queue.pop();
+      const {res} = await request(a, b);
+      if(my !== loadNo) return;
+      const message = typeof res === 'string' ? res : '';
+      const last = message.match(/(\d{4}-\d{2}-\d{2})\s*より後のデータはありません/);
+      if(last && last[1] < end){ end = last[1]; queue.push([a, toMin(end, '23:59')]); continue; }
+      if(message.includes('ありませんでした')) continue;
+      // 1000件の上限に当たったら、期間を半分に分けて取り直す
+      if((res?.length >= 1000 && Array.isArray(res)) || /1,?000件/.test(message)){
+        if(b - a > 1){
+          const mid = Math.floor((a + b) / 2);
+          queue.push([a, mid], [mid, b]);
+          continue;
+        }
+      }
+      if(!Array.isArray(res)) throw new Error(message || '形式が想定と異なります');
+      res.forEach(q => found.set(`${q.id}|${q.ot}`, q));
+      $('msg').textContent = `取得中 ${found.size}件`;
+    }
+    quakes = [...found.values()].filter(q => q.ot.startsWith('2026')).sort((a, b) => a.ot.localeCompare(b.ot));
     $('msg').textContent = `${quakes.length}件(${end}まで)`;
     frame();
   }catch(e){
