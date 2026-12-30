@@ -14,8 +14,8 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
 #map{position:absolute;left:0;top:0;right:637px;height:100%}
 #panel{position:absolute;right:0;top:0;width:637px;height:100%;background:#fff}
 #clip{position:absolute;right:0;width:620px;top:0;bottom:0;overflow:hidden}
-#stack{position:absolute;left:0;bottom:0;width:100%;transition:transform .35s}
-.card{display:flex;height:80px;margin-top:4px;color:#fff;background:#333;animation:in .35s ease-out}
+#stack{position:absolute;left:0;bottom:0;width:100%;transition:transform var(--t,.35s)}
+.card{display:flex;height:80px;margin-top:4px;color:#fff;background:#333;animation:in var(--t,.35s) ease-out}
 @keyframes in{from{opacity:0;transform:translateX(100%)}}
 .int{width:171px;flex:none;display:flex;align-items:center;justify-content:center;background:#666;font-size:58px;font-weight:700}
 .info{padding:5px 0 0 20px;min-width:0;white-space:nowrap}
@@ -40,7 +40,7 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
     <option value="1">すべて</option><option value="3">3以上</option><option value="4">4以上</option>
     <option value="A" selected>5弱以上</option><option value="B">5強以上</option><option value="C">6弱以上</option>
   </select></label>
-  <label>間隔<input id="sec" type="number" value="2.7" min="0.2" step="0.1">秒</label>
+  <label>間隔<input id="sec" type="number" value="2.7" min="0.01" step="0.01">秒</label>
   <button id="play">再生 (Space)</button><button id="reset">最初から (R)</button>
   <label id="file" hidden>地図を選択<input type="file" accept=".geojson,.json"></label>
   <label id="fontfile" hidden>フォントを選択(DB)<input type="file" accept=".ttf"></label>
@@ -175,7 +175,7 @@ function addNext(){
   const sound = SOUNDS[Math.min(6, parseInt(i)) - 1];
   if(sound){
     sound.currentTime = 0;
-    sound.play().catch(() => { $('msg').textContent = '効果音を再生できません'; $('ui').classList.remove('hide'); });
+    sound.play().catch(e => { if(e.name === 'AbortError') return; $('msg').textContent = '効果音を再生できません'; $('ui').classList.remove('hide'); });
   }
   const card = el('card'), int = el('int', i), info = el('info'), sub = el('sub');
   if(COLORS[i]){
@@ -196,17 +196,26 @@ function addNext(){
     const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
     markers.push(new maplibregl.Marker({element}).setLngLat(toMap(move([lon, lat]))).addTo(map));
   }
+  return i;
 }
 
-function stop(){ clearInterval(timer); timer = null; $('play').textContent = '再生 (Space)'; }
+// 0.09秒以下の設定では、震度5以上だけ0.1秒とどまる
+function tick(){
+  if(index >= quakes.length) return stop();
+  const sec = Math.max(0.01, +$('sec').value || 2.7);
+  $('stage').style.setProperty('--t', Math.min(.35, sec) + 's');
+  const level = parseInt(addNext());
+  timer = setTimeout(tick, (sec <= 0.09 && level >= 5 ? 0.1 : sec) * 1000);
+}
+
+function stop(){ clearTimeout(timer); timer = null; $('play').textContent = '再生 (Space)'; }
 function toggle(){
   if(timer) return stop();
   if(!quakes.length) return;
   if(index >= quakes.length) reset();
   $('ui').classList.add('hide');
   $('play').textContent = '停止 (Space)';
-  addNext();
-  timer = setInterval(addNext, Math.max(0.2, +$('sec').value || 2.7) * 1000);
+  tick();
 }
 function reset(){
   stop(); index = 0;
