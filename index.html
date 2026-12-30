@@ -40,7 +40,8 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
     <option value="1">すべて</option><option value="3">3以上</option><option value="4">4以上</option>
     <option value="A" selected>5弱以上</option><option value="B">5強以上</option><option value="C">6弱以上</option>
   </select></label>
-  <label>間隔<input id="sec" type="number" value="2.7" min="0.01" step="0.01">秒</label>
+  <label>震度5未満<input id="sec" type="number" value="2.7" min="0.01" step="0.01">秒</label>
+  <label>震度5以上<input id="sec5" type="number" value="2.7" min="0.01" step="0.01">秒</label>
   <button id="play">再生 (Space)</button><button id="reset">最初から (R)</button>
   <label id="file" hidden>地図を選択<input type="file" accept=".geojson,.json"></label>
   <label id="fontfile" hidden>フォントを選択(DB)<input type="file" accept=".ttf"></label>
@@ -199,13 +200,13 @@ function addNext(){
   return i;
 }
 
-// 0.09秒以下の設定では、震度5以上だけ0.1秒とどまる
+// 間隔は震度5未満と震度5以上で別々に指定する
 function tick(){
   if(index >= quakes.length) return stop();
-  const sec = Math.max(0.01, +$('sec').value || 2.7);
-  $('stage').style.setProperty('--t', Math.min(.35, sec) + 's');
   const level = parseInt(addNext());
-  timer = setTimeout(tick, (sec <= 0.09 && level >= 5 ? 0.1 : sec) * 1000);
+  const sec = Math.max(0.01, +$(level >= 5 ? 'sec5' : 'sec').value || 2.7);
+  $('stage').style.setProperty('--t', Math.min(.35, sec) + 's');
+  timer = setTimeout(tick, sec * 1000);
 }
 
 function stop(){ clearTimeout(timer); timer = null; $('play').textContent = '再生 (Space)'; }
