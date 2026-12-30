@@ -81,11 +81,18 @@ const map = new maplibregl.Map({
   container:'map', attributionControl:false, interactive:false,
   style:{version:8, sources:{}, layers:[{id:'bg', type:'background', paint:{'background-color':'#323232'}}]}
 });
-const offset = ([lon, lat]) => lat >= 30 ? [0, 0] : lon < 134 ? [5.5, 15] : [3, 8];
+// 別枠: box は移動後の枠 [西,南,東,北]
+const INSETS = [
+  {offset:[5.5, 15], box:[127.9, 38.6, 137.3, 45.6]},   // 南西諸島
+  {offset:[3, 8], box:[142.4, 31.2, 146.4, 36.8]}       // 小笠原
+];
+// どの別枠に属するか(-1は本土側)
+const inset = ([lon, lat]) => lon < 134 ? (lat < 30 ? 0 : -1) : (lat < 28.8 ? 1 : -1);
+const offset = c => INSETS[inset(c)]?.offset || [0, 0];
 const move = (c, o = offset(c)) => [c[0] + o[0], c[1] + o[1]];
 const box = (w, s, e, n) => ({type:'Feature', geometry:{type:'LineString',
   coordinates:[[w, s], [e, s], [e, n], [w, n], [w, s]].map(toMap)}});
-const BOXES = {type:'FeatureCollection', features:[box(127.9, 38.6, 137.3, 45.6), box(143.2, 31.7, 145.9, 36.3)]};
+const BOXES = {type:'FeatureCollection', features:INSETS.map(i => box(...i.box))};
 
 function addPref(data){
   // 島(ポリゴン)ごとに移動量を決めて、形を崩さず移す
@@ -166,13 +173,24 @@ async function load(){
   }
 }
 
+// 別枠の円は枠の中だけ、本土側の円は枠の外だけを表示する
+function clip(marker){
+  const d = marker.getElement(), size = parseFloat(d.style.width), p = map.project(marker.getLngLat());
+  const limit = v => Math.min(size, Math.max(0, v));
+  const path = ([w, s, e, n]) => {
+    const a = map.project(toMap([w, n])), b = map.project(toMap([e, s]));
+    const l = limit(a.x - p.x + size / 2), r = limit(b.x - p.x + size / 2);
+    const t = limit(a.y - p.y + size / 2), u = limit(b.y - p.y + size / 2);
+    return `M${l} ${t}H${r}V${u}H${l}Z`;
+  };
+  d.style.clipPath = marker.inset >= 0
+    ? `path("${path(INSETS[marker.inset].box)}")`
+    : `path(evenodd, "M0 0H${size}V${size}H0Z${INSETS.map(i => path(i.box)).join('')}")`;
+}
+
 function frame(){
-  const bounds = new maplibregl.LngLatBounds(...JAPAN.map(toMap));
-  quakes.forEach(q => {
-    const p = toMap(move([parseFloat(q.lon), parseFloat(q.lat)]));
-    if(p.every(Number.isFinite)) bounds.extend(p);
-  });
-  map.fitBounds(bounds, {padding:PADDING, duration:0});
+  map.fitBounds(JAPAN.map(c => toMap(c)), {padding:PADDING, duration:0});
+  markers.forEach(clip);
 }
 
 // 半径はMが1上がるごとに1.6倍
@@ -214,7 +232,10 @@ function addNext(){
   const lon = parseFloat(q.lon), lat = parseFloat(q.lat);
   if(Number.isFinite(lon) && Number.isFinite(lat)){
     const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
-    markers.push(new maplibregl.Marker({element}).setLngLat(toMap(move([lon, lat]))).addTo(map));
+    const marker = new maplibregl.Marker({element}).setLngLat(toMap(move([lon, lat]))).addTo(map);
+    marker.inset = inset([lon, lat]);
+    clip(marker);
+    markers.push(marker);
   }
   return i;
 }
