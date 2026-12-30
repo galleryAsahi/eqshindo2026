@@ -10,10 +10,10 @@
 body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
 *{font-family:NewGoDB!important;font-weight:600!important;font-synthesis:none}
 /* 1920x1080固定で作り、画面に合わせて拡大縮小 */
-#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0}
-#map{position:absolute;left:0;top:0;width:1920px;height:1080px}
-#panel{position:absolute;right:9px;top:0;width:620px;height:1080px;pointer-events:none}
-#clip{position:absolute;left:0;right:0;top:0;bottom:9px;overflow:hidden}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0}
+#map{position:absolute;left:0;top:0;right:637px;height:100%}
+#panel{position:absolute;right:0;top:0;width:637px;height:100%;background:#fff}
+#clip{position:absolute;right:0;width:620px;top:0;bottom:0;overflow:hidden}
 #stack{position:absolute;left:0;bottom:0;width:100%;transition:transform .35s}
 .card{display:flex;height:80px;margin-top:4px;color:#fff;background:#001a6e;animation:in .35s ease-out}
 @keyframes in{from{opacity:0;transform:translateX(100%)}}
@@ -63,11 +63,11 @@ let quakes = [], index = 0, timer = null, markers = [], loadNo = 0;
 
 function fit(){
   const s = Math.min(innerWidth / 1920, innerHeight / 1080);
-  $('stage').style.transform = `scale(${s}) translate(-50%,-50%)`;
+  Object.assign($('stage').style, {width:innerWidth / s + 'px', height:innerHeight / s + 'px', transform:`scale(${s})`});
 }
-addEventListener('resize', fit); fit();
+addEventListener('resize', () => { fit(); map.resize(); frame(); }); fit();
 
-const PADDING = {left:20, right:650, top:20, bottom:20};
+const PADDING = 20;
 const map = new maplibregl.Map({
   bounds:JAPAN, fitBoundsOptions:{padding:PADDING},
   container:'map', attributionControl:false, interactive:false,
