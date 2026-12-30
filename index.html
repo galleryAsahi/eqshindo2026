@@ -6,9 +6,9 @@
 <title>2026年 地震まとめ</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@700;800&display=swap" rel="stylesheet">
 <style>
-body{margin:0;background:#000;overflow:hidden;font-family:"M PLUS 1p","Hiragino Sans","Yu Gothic",sans-serif}
+body{margin:0;background:#000;overflow:hidden;font-family:NewGoDB}
+*{font-family:NewGoDB!important;font-weight:600!important;font-synthesis:none}
 /* 1920x1080固定で作り、画面に合わせて拡大縮小 */
 #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0}
 #map{position:absolute;left:0;top:0;width:1283px;height:1080px;background:#323232}
@@ -22,7 +22,7 @@ body{margin:0;background:#000;overflow:hidden;font-family:"M PLUS 1p","Hiragino 
 .name{font-size:30px;font-weight:800;line-height:40px}
 .sub{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:700}
 .mag{background:#ff0;color:#000;width:76px;text-align:center;line-height:27px}
-.epi{color:#ff3b30;font:800 46px/1 sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff}
+.epi{color:#ff3b30;font-size:46px;line-height:1;text-shadow:0 0 3px #fff,0 0 3px #fff}
 .epi.old{font-size:24px;opacity:.6}
 #ui{position:fixed;left:8px;top:8px;background:#fffe;padding:8px 10px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:9}
 #ui.hide{display:none}
@@ -43,12 +43,23 @@ body{margin:0;background:#000;overflow:hidden;font-family:"M PLUS 1p","Hiragino 
   <label><input id="move" type="checkbox" checked>震源へ移動</label>
   <button id="play">再生 (Space)</button><button id="reset">最初から (R)</button>
   <label id="file" hidden>地図を選択<input type="file" accept=".geojson,.json"></label>
+  <label id="fontfile" hidden>フォントを選択(DB)<input type="file" accept=".ttf"></label>
   <span id="msg">読み込み中</span><span>Hで操作欄を隠す</span>
 </div>
 <script>
 const $ = id => document.getElementById(id);
 const COLORS = {'1':['#f2f2ff','#000'],'2':['#00aaff','#000'],'3':['#0041ff','#fff'],'4':['#fae696','#000'],
   '5弱':['#ffe600','#000'],'5強':['#ff9900','#000'],'6弱':['#ff2800','#fff'],'6強':['#a50021','#fff'],'7':['#b40068','#fff']};
+async function setFont(data){
+  const font = new FontFace('NewGoDB', data, {weight:'600'});
+  document.fonts.add(await font.load());
+  $('fontfile').hidden = true;
+}
+fetch('./NewGoStyleV2-DB.ttf')
+  .then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+  .then(setFont)
+  .catch(() => $('fontfile').hidden = false);
+$('fontfile').querySelector('input').onchange = async e => setFont(await e.target.files[0].arrayBuffer());
 const JAPAN = [[128, 30], [146.5, 46]];
 let quakes = [], index = 0, timer = null, markers = [], loadNo = 0;
 
@@ -87,19 +98,26 @@ async function load(){
   const my = ++loadNo;
   reset(); quakes = []; $('msg').textContent = '読み込み中';
   const today = new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Tokyo'});
-  const p = new URLSearchParams({mode:'search', obsInt:'1', maxInt:$('min').value,
-    additionalC:'true', Sort:'S1', Comp:'C0', seisCount:'false', observed:'false'});
-  const arrays = {dateTimeF:['2026-01-01','00:00'], dateTimeT:[today < '2026-12-31' ? today : '2026-12-31','23:59'],
-    mag:['0.0','9.9'], dep:['0','999'], epi:['99'], pref:['99'], city:['99'], station:['99']};
-  for(const [k, v] of Object.entries(arrays)) v.forEach(x => p.append(k + '[]', x));
-  try{
+  const request = async end => {
+    const p = new URLSearchParams({mode:'search', obsInt:'1', maxInt:$('min').value,
+      additionalC:'true', Sort:'S1', Comp:'C0', seisCount:'false', observed:'false'});
+    const arrays = {dateTimeF:['2026-01-01','00:00'], dateTimeT:[end,'23:59'],
+      mag:['0.0','9.9'], dep:['0','999'], epi:['99'], pref:['99'], city:['99'], station:['99']};
+    for(const [k, v] of Object.entries(arrays)) v.forEach(x => p.append(k + '[]', x));
     const res = await fetch('https://www.data.jma.go.jp/eqdb/data/shindo/api/', {method:'POST', body:p});
-    if(!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
+    const text = await res.text();
+    try{ return JSON.parse(text); }catch{ throw new Error('HTTP ' + res.status); }
+  };
+  try{
+    let end = today < '2026-12-31' ? today : '2026-12-31';
+    let json = await request(end);
+    const last = typeof json.res === 'string' && json.res.match(/(\d{4}-\d{2}-\d{2})\s*より後のデータはありません/);
+    if(last){ end = last[1]; json = await request(end); }
     if(my !== loadNo) return;
+    if(typeof json.res === 'string' && json.res.includes('ありませんでした')) json.res = [];
     if(!Array.isArray(json.res)) throw new Error(json.res || '形式が想定と異なります');
     quakes = json.res.filter(q => q.ot.startsWith('2026')).sort((a, b) => a.ot.localeCompare(b.ot));
-    $('msg').textContent = `${quakes.length}件`;
+    $('msg').textContent = `${quakes.length}件(${end}まで)`;
   }catch(e){
     if(my === loadNo) $('msg').textContent = '取得失敗: ' + e.message + '';
   }
