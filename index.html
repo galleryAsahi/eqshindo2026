@@ -38,7 +38,7 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
     <option value="1">すべて</option><option value="3">3以上</option><option value="4">4以上</option>
     <option value="A" selected>5弱以上</option><option value="B">5強以上</option><option value="C">6弱以上</option>
   </select></label>
-  <label>間隔<input id="sec" type="number" value="1.5" min="0.2" step="0.1">秒</label>
+  <label>間隔<input id="sec" type="number" value="2.7" min="0.2" step="0.1">秒</label>
   <button id="play">再生 (Space)</button><button id="reset">最初から (R)</button>
   <label id="file" hidden>地図を選択<input type="file" accept=".geojson,.json"></label>
   <label id="fontfile" hidden>フォントを選択(DB)<input type="file" accept=".ttf"></label>
@@ -58,7 +58,8 @@ fetch('./NewGoStyleV2-DB.ttf')
   .then(setFont)
   .catch(() => $('fontfile').hidden = false);
 $('fontfile').querySelector('input').onchange = async e => setFont(await e.target.files[0].arrayBuffer());
-const JAPAN = [[128, 30], [146.5, 46]];
+const JAPAN = [[127.9, 30], [146.5, 45.8]];
+const SOUNDS = [1,2,3,4,5,6].map(n => new Audio(`./NewInt${n}.mp3`));
 let quakes = [], index = 0, timer = null, markers = [], loadNo = 0;
 
 function fit(){
@@ -77,12 +78,21 @@ const map = new maplibregl.Map({
   container:'map', attributionControl:false, interactive:false,
   style:{version:8, sources:{}, layers:[{id:'bg', type:'background', paint:{'background-color':'#323232'}}]}
 });
+const offset = ([lon, lat]) => lat >= 30 ? [0, 0] : lon < 134 ? [5.5, 15] : [3, 8];
+const move = (c, o = offset(c)) => [c[0] + o[0], c[1] + o[1]];
+const box = (w, s, e, n) => ({type:'Feature', geometry:{type:'LineString',
+  coordinates:[[w, s], [e, s], [e, n], [w, n], [w, s]].map(toMap)}});
+const BOXES = {type:'FeatureCollection', features:[box(127.9, 38.6, 137.3, 45.6), box(143.2, 31.7, 145.9, 36.3)]};
+
 function addPref(data){
-  const convert = c => typeof c[0] === 'number' ? toMap(c) : c.map(convert);
-  data.features.forEach(f => f.geometry.coordinates = convert(f.geometry.coordinates));
+  // 島(ポリゴン)ごとに移動量を決めて、形を崩さず移す
+  const convert = poly => { const o = offset(poly[0][0]); return poly.map(ring => ring.map(c => toMap(move(c, o)))); };
+  data.features.forEach(({geometry:g}) => g.coordinates = g.type === 'Polygon' ? convert(g.coordinates) : g.coordinates.map(convert));
   map.addSource('pref', {type:'geojson', data});
   map.addLayer({id:'fill', type:'fill', source:'pref', paint:{'fill-color':'#5e5e5e'}});
   map.addLayer({id:'line', type:'line', source:'pref', paint:{'line-color':'#b0b0b0', 'line-width':1}});
+  map.addSource('boxes', {type:'geojson', data:BOXES});
+  map.addLayer({id:'boxes', type:'line', source:'boxes', paint:{'line-color':'#909090', 'line-width':2}});
   $('file').hidden = true;
 }
 map.on('load', async () => {
@@ -133,7 +143,7 @@ async function load(){
 function frame(){
   const bounds = new maplibregl.LngLatBounds(...JAPAN.map(toMap));
   quakes.forEach(q => {
-    const p = toMap([parseFloat(q.lon), parseFloat(q.lat)]);
+    const p = toMap(move([parseFloat(q.lon), parseFloat(q.lat)]));
     if(p.every(Number.isFinite)) bounds.extend(p);
   });
   map.fitBounds(bounds, {padding:PADDING, duration:0});
@@ -156,6 +166,11 @@ function el(cls, text){
 function addNext(){
   if(index >= quakes.length){ stop(); return; }
   const q = quakes[index++], i = intensity(q);
+  const sound = SOUNDS[Math.min(6, parseInt(i)) - 1];
+  if(sound){
+    sound.currentTime = 0;
+    sound.play().catch(() => { $('msg').textContent = '効果音を再生できません'; $('ui').classList.remove('hide'); });
+  }
   const card = el('card'), int = el('int', i), info = el('info'), sub = el('sub');
   if(COLORS[i]) [int.style.background, int.style.color] = COLORS[i];
   const time = q.ot.replace(/[\/-]/g, '.').replace(/(:\d\d)\.\d+$/, '$1');
@@ -169,7 +184,7 @@ function addNext(){
   const lon = parseFloat(q.lon), lat = parseFloat(q.lat);
   if(Number.isFinite(lon) && Number.isFinite(lat)){
     const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
-    markers.push(new maplibregl.Marker({element}).setLngLat(toMap([lon, lat])).addTo(map));
+    markers.push(new maplibregl.Marker({element}).setLngLat(toMap(move([lon, lat]))).addTo(map));
   }
 }
 
@@ -181,10 +196,11 @@ function toggle(){
   $('ui').classList.add('hide');
   $('play').textContent = '停止 (Space)';
   addNext();
-  timer = setInterval(addNext, Math.max(0.2, +$('sec').value || 1.5) * 1000);
+  timer = setInterval(addNext, Math.max(0.2, +$('sec').value || 2.7) * 1000);
 }
 function reset(){
   stop(); index = 0;
+  SOUNDS.forEach(a => a.pause());
   $('stack').replaceChildren(); $('stack').style.transform = '';
   markers.forEach(m => m.remove()); markers = [];
 }
