@@ -68,14 +68,20 @@ function fit(){
 addEventListener('resize', () => { fit(); map.resize(); frame(); }); fit();
 
 const PADDING = 20;
+// 正距円筒図法: MapLibreはメルカトルで描くので、緯度を逆変換してから渡すと緯度が等間隔になる
+function toMap([lon, lat]){
+  return [lon, Math.atan(Math.sinh(lat * Math.PI / 180)) * 180 / Math.PI];
+}
 const map = new maplibregl.Map({
-  bounds:JAPAN, fitBoundsOptions:{padding:PADDING},
+  bounds:JAPAN.map(toMap), fitBoundsOptions:{padding:PADDING},
   container:'map', attributionControl:false, interactive:false,
   style:{version:8, sources:{}, layers:[{id:'bg', type:'background', paint:{'background-color':'#323232'}}]}
 });
 function addPref(data){
+  const convert = c => typeof c[0] === 'number' ? toMap(c) : c.map(convert);
+  data.features.forEach(f => f.geometry.coordinates = convert(f.geometry.coordinates));
   map.addSource('pref', {type:'geojson', data});
-  map.addLayer({id:'fill', type:'fill', source:'pref', paint:{'fill-color':'#4d4d4d'}});
+  map.addLayer({id:'fill', type:'fill', source:'pref', paint:{'fill-color':'#5e5e5e'}});
   map.addLayer({id:'line', type:'line', source:'pref', paint:{'line-color':'#b0b0b0', 'line-width':1}});
   $('file').hidden = true;
 }
@@ -125,9 +131,9 @@ async function load(){
 }
 
 function frame(){
-  const bounds = new maplibregl.LngLatBounds(JAPAN[0], JAPAN[1]);
+  const bounds = new maplibregl.LngLatBounds(...JAPAN.map(toMap));
   quakes.forEach(q => {
-    const p = [parseFloat(q.lon), parseFloat(q.lat)];
+    const p = toMap([parseFloat(q.lon), parseFloat(q.lat)]);
     if(p.every(Number.isFinite)) bounds.extend(p);
   });
   map.fitBounds(bounds, {padding:PADDING, duration:0});
@@ -163,7 +169,7 @@ function addNext(){
   const lon = parseFloat(q.lon), lat = parseFloat(q.lat);
   if(Number.isFinite(lon) && Number.isFinite(lat)){
     const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
-    markers.push(new maplibregl.Marker({element}).setLngLat([lon, lat]).addTo(map));
+    markers.push(new maplibregl.Marker({element}).setLngLat(toMap([lon, lat])).addTo(map));
   }
 }
 
