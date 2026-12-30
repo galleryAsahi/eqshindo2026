@@ -7,13 +7,13 @@
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-body{margin:0;background:#000;overflow:hidden;font-family:NewGoDB}
+body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
 *{font-family:NewGoDB!important;font-weight:600!important;font-synthesis:none}
 /* 1920x1080固定で作り、画面に合わせて拡大縮小 */
 #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:0 0}
-#map{position:absolute;left:0;top:0;width:1283px;height:1080px;background:#323232}
-#panel{position:absolute;left:1283px;top:0;width:637px;height:1080px;background:#fff}
-#clip{position:absolute;left:9px;right:8px;top:0;bottom:50px;overflow:hidden}
+#map{position:absolute;left:0;top:0;width:1920px;height:1080px}
+#panel{position:absolute;right:9px;top:0;width:620px;height:1080px;pointer-events:none}
+#clip{position:absolute;left:0;right:0;top:0;bottom:9px;overflow:hidden}
 #stack{position:absolute;left:0;bottom:0;width:100%;transition:transform .35s}
 .card{display:flex;height:80px;margin-top:4px;color:#fff;background:#001a6e;animation:in .35s ease-out}
 @keyframes in{from{opacity:0;transform:translateX(100%)}}
@@ -22,8 +22,7 @@ body{margin:0;background:#000;overflow:hidden;font-family:NewGoDB}
 .name{font-size:30px;font-weight:800;line-height:40px}
 .sub{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:700}
 .mag{background:#ff0;color:#000;width:76px;text-align:center;line-height:27px}
-.epi{color:#ff3b30;font-size:46px;line-height:1;text-shadow:0 0 3px #fff,0 0 3px #fff}
-.epi.old{font-size:24px;opacity:.6}
+.epi{border:2px solid;border-radius:50%;box-sizing:border-box}
 #ui{position:fixed;left:8px;top:8px;background:#fffe;padding:8px 10px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:9}
 #ui.hide{display:none}
 #ui input[type=number]{width:52px}
@@ -40,7 +39,6 @@ body{margin:0;background:#000;overflow:hidden;font-family:NewGoDB}
     <option value="A" selected>5弱以上</option><option value="B">5強以上</option><option value="C">6弱以上</option>
   </select></label>
   <label>間隔<input id="sec" type="number" value="1.5" min="0.2" step="0.1">秒</label>
-  <label><input id="move" type="checkbox" checked>震源へ移動</label>
   <button id="play">再生 (Space)</button><button id="reset">最初から (R)</button>
   <label id="file" hidden>地図を選択<input type="file" accept=".geojson,.json"></label>
   <label id="fontfile" hidden>フォントを選択(DB)<input type="file" accept=".ttf"></label>
@@ -69,8 +67,10 @@ function fit(){
 }
 addEventListener('resize', fit); fit();
 
+const PADDING = {left:20, right:650, top:20, bottom:20};
 const map = new maplibregl.Map({
-  container:'map', attributionControl:false, bounds:JAPAN,
+  bounds:JAPAN, fitBoundsOptions:{padding:PADDING},
+  container:'map', attributionControl:false, interactive:false,
   style:{version:8, sources:{}, layers:[{id:'bg', type:'background', paint:{'background-color':'#323232'}}]}
 });
 function addPref(data){
@@ -118,9 +118,29 @@ async function load(){
     if(!Array.isArray(json.res)) throw new Error(json.res || '形式が想定と異なります');
     quakes = json.res.filter(q => q.ot.startsWith('2026')).sort((a, b) => a.ot.localeCompare(b.ot));
     $('msg').textContent = `${quakes.length}件(${end}まで)`;
+    frame();
   }catch(e){
     if(my === loadNo) $('msg').textContent = '取得失敗: ' + e.message + '';
   }
+}
+
+function frame(){
+  const bounds = new maplibregl.LngLatBounds(JAPAN[0], JAPAN[1]);
+  quakes.forEach(q => {
+    const p = [parseFloat(q.lon), parseFloat(q.lat)];
+    if(p.every(Number.isFinite)) bounds.extend(p);
+  });
+  map.fitBounds(bounds, {padding:PADDING, duration:0});
+}
+
+// 半径はMが1上がるごとに1.6倍
+function circle(mag, color){
+  const r = Number.isFinite(mag) ? 22 * 1.6 ** (mag - 5) : 10;
+  const d = el('epi');
+  d.style.width = d.style.height = r * 2 + 'px';
+  d.style.background = color + 'a6';
+  d.style.borderColor = color;
+  return d;
 }
 
 function el(cls, text){
@@ -128,7 +148,7 @@ function el(cls, text){
 }
 
 function addNext(){
-  if(index >= quakes.length){ stop(); map.fitBounds(JAPAN, {duration:1500}); return; }
+  if(index >= quakes.length){ stop(); return; }
   const q = quakes[index++], i = intensity(q);
   const card = el('card'), int = el('int', i), info = el('info'), sub = el('sub');
   if(COLORS[i]) [int.style.background, int.style.color] = COLORS[i];
@@ -141,10 +161,9 @@ function addNext(){
   $('stack').style.transform = `translateY(${Math.max(0, over)}px)`; // 満杯なら古いものが下へ流れる
 
   const lon = parseFloat(q.lon), lat = parseFloat(q.lat);
-  markers.at(-1)?.getElement().classList.add('old');
   if(Number.isFinite(lon) && Number.isFinite(lat)){
-    markers.push(new maplibregl.Marker({element:el('epi', '×')}).setLngLat([lon, lat]).addTo(map));
-    if($('move').checked) map.easeTo({center:[lon, lat], zoom:6.3, duration:Math.min(900, $('sec').value * 700)});
+    const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
+    markers.push(new maplibregl.Marker({element}).setLngLat([lon, lat]).addTo(map));
   }
 }
 
@@ -162,7 +181,6 @@ function reset(){
   stop(); index = 0;
   $('stack').replaceChildren(); $('stack').style.transform = '';
   markers.forEach(m => m.remove()); markers = [];
-  map.fitBounds(JAPAN, {duration:0});
 }
 
 $('play').onclick = toggle;
