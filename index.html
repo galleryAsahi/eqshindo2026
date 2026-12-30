@@ -34,6 +34,8 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
   <div id="panel"><div id="clip"><div id="stack"></div></div></div>
 </div>
 <div id="ui">
+  <label>期間<input id="from" type="date" value="2026-01-01" min="2026-01-01" max="2026-12-31">〜<input id="to" type="date" min="2026-01-01" max="2026-12-31"></label>
+  <button id="search">検索</button>
   <label>最大震度<select id="min">
     <option value="1">すべて</option><option value="3">3以上</option><option value="4">4以上</option>
     <option value="A" selected>5弱以上</option><option value="B">5強以上</option><option value="C">6弱以上</option>
@@ -113,11 +115,15 @@ function intensity(q){
 async function load(){
   const my = ++loadNo;
   reset(); quakes = []; $('msg').textContent = '読み込み中';
-  const today = new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Tokyo'});
+  const from = $('from').value, to = $('to').value;
+  if(!from || !to || from > to || from < '2026-01-01' || to > '2026-12-31'){
+    $('msg').textContent = '期間は2026年内で、開始日が終了日以前になるように指定してください';
+    return;
+  }
   const request = async end => {
     const p = new URLSearchParams({mode:'search', obsInt:'1', maxInt:$('min').value,
       additionalC:'true', Sort:'S1', Comp:'C0', seisCount:'false', observed:'false'});
-    const arrays = {dateTimeF:['2026-01-01','00:00'], dateTimeT:[end,'23:59'],
+    const arrays = {dateTimeF:[from,'00:00'], dateTimeT:[end,'23:59'],
       mag:['0.0','9.9'], dep:['0','999'], epi:['99'], pref:['99'], city:['99'], station:['99']};
     for(const [k, v] of Object.entries(arrays)) v.forEach(x => p.append(k + '[]', x));
     const res = await fetch('https://www.data.jma.go.jp/eqdb/data/shindo/api/', {method:'POST', body:p});
@@ -125,7 +131,7 @@ async function load(){
     try{ return JSON.parse(text); }catch{ throw new Error('HTTP ' + res.status); }
   };
   try{
-    let end = today < '2026-12-31' ? today : '2026-12-31';
+    let end = to;
     let json = await request(end);
     const last = typeof json.res === 'string' && json.res.match(/(\d{4}-\d{2}-\d{2})\s*より後のデータはありません/);
     if(last){ end = last[1]; json = await request(end); }
@@ -208,11 +214,16 @@ function reset(){
 $('play').onclick = toggle;
 $('reset').onclick = reset;
 $('min').onchange = load;
+$('search').onclick = load;
 addEventListener('keydown', e => {
+  if(e.target.type === 'date') return;
   if(e.code === 'Space'){ e.preventDefault(); document.activeElement.blur(); toggle(); }
   if(e.code === 'KeyR') reset();
   if(e.code === 'KeyH') $('ui').classList.toggle('hide');
 });
+// 終了日の初期値: 日本時間で2日前(2027/01/02以降は2026/12/31)
+const twoDaysAgo = new Date(Date.now() - 2 * 864e5).toLocaleDateString('sv-SE', {timeZone:'Asia/Tokyo'});
+$('to').value = twoDaysAgo < '2026-12-31' ? twoDaysAgo : '2026-12-31';
 load();
 </script>
 </body>
