@@ -22,7 +22,7 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
 .name{font-size:30px;font-weight:800;line-height:40px}
 .sub{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:700}
 .mag{background:#ff0;color:#000;width:76px;text-align:center;line-height:27px}
-.epi{border:2px solid;border-radius:50%;box-sizing:border-box}
+#dots{position:absolute;left:0;top:0;pointer-events:none}
 #ui{position:fixed;left:8px;top:8px;background:#fffe;padding:8px 10px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:9}
 #ui.hide{display:none}
 #ui input[type=number]{width:52px}
@@ -31,6 +31,7 @@ body{margin:0;background:#323232;overflow:hidden;font-family:NewGoDB}
 <body>
 <div id="stage">
   <div id="map"></div>
+  <canvas id="dots"></canvas>
   <div id="panel"><div id="clip"><div id="stack"></div></div></div>
 </div>
 <div id="ui">
@@ -63,7 +64,7 @@ fetch('./NewGoStyleV2-DB.ttf')
 $('fontfile').querySelector('input').onchange = async e => setFont(await e.target.files[0].arrayBuffer());
 const JAPAN = [[127.9, 30], [146.5, 45.8]];
 const SOUNDS = [1,2,3,4,5,6].map(n => new Audio(`./NewInt${n}.mp3`));
-let quakes = [], index = 0, timer = null, markers = [], loadNo = 0;
+let quakes = [], index = 0, timer = null, dots = [], loadNo = 0;
 
 function fit(){
   const s = Math.min(innerWidth / 1920, innerHeight / 1080);
@@ -173,34 +174,37 @@ async function load(){
   }
 }
 
-// 別枠の円は枠の中だけ、本土側の円は枠の外だけを表示する
-function clip(marker){
-  const d = marker.getElement(), size = parseFloat(d.style.width), p = map.project(marker.getLngLat());
-  const limit = v => Math.min(size, Math.max(0, v));
-  const path = ([w, s, e, n]) => {
-    const a = map.project(toMap([w, n])), b = map.project(toMap([e, s]));
-    const l = limit(a.x - p.x + size / 2), r = limit(b.x - p.x + size / 2);
-    const t = limit(a.y - p.y + size / 2), u = limit(b.y - p.y + size / 2);
-    return `M${l} ${t}H${r}V${u}H${l}Z`;
+const ctx = $('dots').getContext('2d');
+// 半径はMが1上がるごとに1.6倍。別枠の円は枠の中だけ、本土側の円は枠の外だけに描く
+function draw({pos, mag, color}){
+  const area = box => {
+    const [w, s, e, n] = box, a = map.project(toMap([w, n])), b = map.project(toMap([e, s]));
+    ctx.rect(a.x, a.y, b.x - a.x, b.y - a.y);
   };
-  d.style.clipPath = marker.inset >= 0
-    ? `path("${path(INSETS[marker.inset].box)}")`
-    : `path(evenodd, "M0 0H${size}V${size}H0Z${INSETS.map(i => path(i.box)).join('')}")`;
+  const own = inset(pos), p = map.project(toMap(move(pos)));
+  const r = Number.isFinite(mag) ? 22 * 1.6 ** (mag - 5) : 10;
+  ctx.save();
+  ctx.beginPath();
+  if(own >= 0) area(INSETS[own].box);
+  else { ctx.rect(0, 0, $('map').clientWidth, $('map').clientHeight); INSETS.forEach(i => area(i.box)); }
+  ctx.clip('evenodd');
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, Math.max(1, r - 1), 0, Math.PI * 2);
+  ctx.fillStyle = color + 'a6';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function frame(){
   map.fitBounds(JAPAN.map(c => toMap(c)), {padding:PADDING, duration:0});
-  markers.forEach(clip);
-}
-
-// 半径はMが1上がるごとに1.6倍
-function circle(mag, color){
-  const r = Number.isFinite(mag) ? 22 * 1.6 ** (mag - 5) : 10;
-  const d = el('epi');
-  d.style.width = d.style.height = r * 2 + 'px';
-  d.style.background = color + 'a6';
-  d.style.borderColor = color;
-  return d;
+  const c = $('dots'), w = $('map').clientWidth, h = $('map').clientHeight, d = devicePixelRatio;
+  c.width = w * d; c.height = h * d;
+  c.style.width = w + 'px'; c.style.height = h + 'px';
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  dots.forEach(draw);
 }
 
 function el(cls, text){
@@ -225,17 +229,23 @@ function addNext(){
   sub.append(el('mag', 'M' + q.mag), el('', time + '発生'));
   info.append(el('name', q.name), sub);
   card.append(int, info);
-  $('stack').prepend(card);               // 新しいものを上に積む
-  const over = $('stack').offsetHeight - $('clip').offsetHeight;
-  $('stack').style.transform = `translateY(${Math.max(0, over)}px)`; // 満杯なら古いものが下へ流れる
+  const stack = $('stack'), full = stack.childElementCount >= 30;
+  stack.prepend(card);                    // 新しいものを上に積む
+  if(full) stack.lastElementChild.remove();   // はみ出た古いカードは消す
+  const over = Math.max(0, stack.offsetHeight - $('clip').offsetHeight);
+  if(full){   // 消した分を戻してから動かし、これまで通り下へ流れて見せる
+    stack.style.transition = 'none';
+    stack.style.transform = `translateY(${over - card.offsetHeight - 4}px)`;
+    stack.offsetHeight;
+    stack.style.transition = '';
+  }
+  stack.style.transform = `translateY(${over}px)`;
 
   const lon = parseFloat(q.lon), lat = parseFloat(q.lat);
   if(Number.isFinite(lon) && Number.isFinite(lat)){
-    const element = circle(parseFloat(q.mag), COLORS[i]?.[0] || '#999999');
-    const marker = new maplibregl.Marker({element}).setLngLat(toMap(move([lon, lat]))).addTo(map);
-    marker.inset = inset([lon, lat]);
-    clip(marker);
-    markers.push(marker);
+    const dot = {pos:[lon, lat], mag:parseFloat(q.mag), color:COLORS[i]?.[0] || '#999999'};
+    dots.push(dot);
+    draw(dot);
   }
   return i;
 }
@@ -262,7 +272,8 @@ function reset(){
   stop(); index = 0;
   SOUNDS.forEach(a => a.pause());
   $('stack').replaceChildren(); $('stack').style.transform = '';
-  markers.forEach(m => m.remove()); markers = [];
+  dots = [];
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, $('dots').width, $('dots').height); ctx.restore();
 }
 
 $('play').onclick = toggle;
